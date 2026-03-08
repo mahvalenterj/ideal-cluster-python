@@ -1,0 +1,93 @@
+import os
+import shutil
+import numpy as np
+from PIL import Image
+from sklearn.cluster import MiniBatchKMeans
+
+# --- 1. CONFIGURAÇÃO ---
+PASTA_RAIZ = r''
+PASTA_DESTINO_FINAL = r''
+
+# Ajustado conforme sua preferência. Quanto maior o número de fotos, aumentar os clusters.
+NUM_CLUSTERS = 20
+# Pode ser 64 x 64, 128 x 128
+TAMANHO_LEITURA = (32, 32) 
+
+# --- 2. EXTRAÇÃO DE CARACTERÍSTICAS OTIMIZADA ---
+def extrair_caracteristicas(caminho_img):
+    try:
+        with Image.open(caminho_img) as img:
+            # Foco em HSV para ignorar variações de iluminação
+            img = img.convert('HSV').resize(TAMANHO_LEITURA)
+            h, s, _ = img.split() 
+            
+            h_data = np.array(h).flatten() / 255.0
+            s_data = np.array(s).flatten() / 255.0
+            
+            # Peso dobrado para a Cor (H) para melhor diferenciação de embalagens
+            return np.concatenate([h_data * 2, s_data])
+    except Exception:
+        return None
+
+# --- 3. EXECUÇÃO ---
+
+print(f'--- INICIANDO PROCESSAMENTO: 42.202 FOTOS -> {NUM_CLUSTERS} CLUSTERS ---')
+
+caminhos_arquivos = []
+nomes_arquivos = []
+dados_visuais = []
+
+# 3.1. Leitura em Massa
+print('1. Analisando arquivos (Extraindo características visuais)...')
+contador = 0
+for root, dirs, files in os.walk(PASTA_RAIZ):
+    if PASTA_DESTINO_FINAL in root: continue
+    
+    for arq in files:
+        if arq.lower().endswith(('.jpg', '.jpeg', '.png', '.webp')):
+            caminho_completo = os.path.join(root, arq)
+            feat = extrair_caracteristicas(caminho_completo)
+            
+            if feat is not None:
+                dados_visuais.append(feat)
+                caminhos_arquivos.append(caminho_completo)
+                nomes_arquivos.append(arq)
+                
+            contador += 1
+            if contador % 5000 == 0:
+                print(f'   -> {contador} fotos lidas...')
+
+total_imgs = len(dados_visuais)
+print(f'   -> Total carregado com sucesso: {total_imgs} imagens.')
+
+# 3.2. Clusterização com MiniBatchKMeans
+print(f'2. Agrupando em {NUM_CLUSTERS} grupos...')
+X = np.array(dados_visuais, dtype=np.float32)
+kmeans = MiniBatchKMeans(n_clusters=NUM_CLUSTERS, random_state=42, batch_size=2048, n_init=3)
+labels = kmeans.fit_predict(X)
+
+# Limpeza de RAM
+del X
+del dados_visuais
+
+# 3.3. Organização dos Arquivos
+print(f'3. Movendo/Copiando arquivos para: {PASTA_DESTINO_FINAL}')
+
+for i, label in enumerate(labels):
+    pasta_grupo = os.path.join(PASTA_DESTINO_FINAL, f'Cluster_{label:02d}')
+    if not os.path.exists(pasta_grupo):
+        os.makedirs(pasta_grupo)
+    
+    origem = caminhos_arquivos[i]
+    # Sufixo de índice para evitar colisões de nomes de arquivos iguais
+    nome_final = f"{i:05d}_{nomes_arquivos[i]}" 
+    destino = os.path.join(pasta_grupo, nome_final)
+    
+    try:
+        shutil.copy2(origem, destino) # Use copy2 para segurança ou move para velocidade
+    except Exception as e:
+        print(f'Erro ao processar {nomes_arquivos[i]}: {e}')
+
+print(f'\n--- PROCESSO CONCLUÍDO ---')
+print(f'Suas fotos foram organizadas em {NUM_CLUSTERS} pastas.')
+
